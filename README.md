@@ -2,15 +2,22 @@
 
 **Save a link from Android’s Sharesheet, give it a purpose, and find it later.**
 
-ShareFlow is a local-first Android bookmark inbox. Pick **ShareFlow** in a browser’s Share menu, check the address, add an optional title and a “Why I saved it” note, choose a category, and tap **Save link**. You can also add a URL from the library. Search across titles, addresses, notes, and categories, or narrow the list with **Inbox**, **Read**, **Watch**, and **Reference**. Every entry can be opened, edited, or deleted.
+ShareFlow is a local-first Android bookmark inbox. Pick **ShareFlow** in a browser’s Share menu, check the address, add an optional title and a “Why I saved it” note, and tap **Save link**. You can add a link from the library, group links in folders, and set a one-time date-and-time reminder. Search the library for folder names, link titles, addresses, notes, or categories. Every entry can be opened, edited, or deleted.
 
-The app requests zero runtime permissions and has no Internet permission. Links and notes live in an app-private Room database. Saving and browsing the library work offline. Tapping **Open** sends the validated address to Android’s web link handler. Clearing app data or uninstalling removes the library.
+Links and notes live in an app-private Room database. Saving, searching, and organizing work offline, and the app has no Internet permission. Tapping **Open** sends the validated address to Android’s web link handler. Clearing app data or uninstalling removes the library.
+
+## Folders and reminders
+
+- Tap **New folder** on the library page. In a link’s editor, pick a folder or leave it **Unfiled**. Each link can belong to one folder and still have its own category. Renaming a folder keeps its links together. Deleting a folder returns those links to the main library.
+- Use **Search folders and links** to match folder names and link text from the library. **Search this folder** limits results to the open folder.
+- Tap **Set date and time** while adding or editing a link, then save. On Android 13 and newer, allow notifications to receive reminders. **Allow precise reminders** opens Android’s alarm settings on devices that require special access. Android may deliver reminders later without that access. Tap a reminder notification to reopen its saved link in ShareFlow.
+- Installing this update over version 0.1.0 preserves saved links and notes. Existing links start unfiled with no reminder.
 
 ## Screenshots
 
 <img src="docs/screenshots/share-review.png" alt="Share review with a URL, title, note, and selected category" width="280"> <img src="docs/screenshots/library.png" alt="ShareFlow library with search, category filters, and two saved links" width="280">
 
-Captured on the Android 16 emulator with sample links.
+The screenshots show version 0.1.0 on an Android 16 emulator with sample links.
 
 ## Run on Windows
 
@@ -59,7 +66,7 @@ The app APK is at `app/build/outputs/apk/debug/app-debug.apk`. To install the de
 1. `ShareActivity` receives an Android `ACTION_SEND` intent with MIME type `text/plain`. It reads shared text and an optional title and shows a review form. Each incoming share gets its own review, so a second share preserves the first draft. A share containing several supported links offers a choice. Saving always takes an explicit tap.
 2. `LinkUrl` checks HTTP and HTTPS URLs with a dotted ASCII hostname or a standard dotted IPv4 address. It rejects credentials, malformed hosts, unsupported schemes, and invalid ports. It lowercases the scheme and host, removes the scheme’s default port, and supplies a root slash for an empty path. It preserves the path, query string, and fragment as written. Punycode hostnames and percent-encoded text are accepted.
 3. `LinkStore` checks for an existing normalized address and writes inside a Room transaction. A unique index enforces one row per normalized URL across categories. A duplicate leaves the original entry intact. For example, `HTTPS://Example.com:443` and `https://example.com/` match. A different query, fragment, or scheme yields a separate entry.
-4. `MainActivity` observes the Room library and renders it with Compose. Search matches literal substrings in memory and works together with the category filter. The editor can change all saved fields and deletion asks for confirmation.
+4. `MainActivity` observes the Room library and renders it with Compose. Search matches case-insensitive substrings in memory and works together with the category filter. The editor can change all saved fields and deletion asks for confirmation.
 
 The capture parser inspects the first 16,384 characters, offers up to 12 distinct choices, and caps individual addresses at 4,096 characters. For URLs embedded in prose, it trims likely sentence punctuation. Review the address field before saving if that punctuation belongs to the link. Addresses are validated for scheme and structure. The displayed destination is still worth checking before opening.
 
@@ -83,6 +90,6 @@ ShareFlow uses an independent Android codebase and original UI and icon. Its por
 
 Build and test locally, then follow the steps for an empty GitHub repository, the first push, and GitHub Actions verification. The included workflow builds the APK and Android test APK and runs lint and JVM tests. [GitHub publishing guide](docs/PUBLISHING.md)
 
-The next milestones are optional page metadata, on-device category suggestions, and opt-in revisit reminders. [Roadmap](docs/ROADMAP.md)
+The next milestones are optional page metadata, on-device category suggestions, and a queue for upcoming reminders. [Roadmap](docs/ROADMAP.md)
 
 ShareFlow source is available under the [MIT License](LICENSE). The bundled Gradle Wrapper has its own [license and notices](licenses/gradle-LICENSE.txt).

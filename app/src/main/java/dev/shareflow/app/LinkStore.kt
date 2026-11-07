@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -13,6 +14,9 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.withTransaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 
 internal enum class LinkCategory(val label: String) {
@@ -22,7 +26,23 @@ internal enum class LinkCategory(val label: String) {
     REFERENCE("Reference"),
 }
 
-@Entity(tableName = "links", indices = [Index(value = ["url"], unique = true)])
+@Entity(tableName = "folders", indices = [Index(value = ["nameKey"], unique = true)])
+internal data class LinkFolder(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val nameKey: String,
+)
+
+@Entity(
+    tableName = "links",
+    indices = [Index(value = ["url"], unique = true), Index(value = ["folderId"])],
+    foreignKeys = [ForeignKey(
+        entity = LinkFolder::class,
+        parentColumns = ["id"],
+        childColumns = ["folderId"],
+        onDelete = ForeignKey.SET_NULL,
+    )],
+)
 internal data class SavedLink(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val url: String,
@@ -30,6 +50,8 @@ internal data class SavedLink(
     val note: String,
     val category: LinkCategory,
     val createdAt: Long,
+    val folderId: Long? = null,
+    val reminderAt: Long? = null,
 )
 
 @Dao
@@ -51,11 +73,49 @@ internal interface LinkDao {
 
     @Query("DELETE FROM links WHERE id = :id")
     suspend fun delete(id: Long): Int
+
+    @Query("SELECT * FROM links WHERE reminderAt IS NOT NULL")
+    suspend fun withReminders(): List<SavedLink>
+
+    @Query("UPDATE links SET reminderAt = NULL WHERE id = :id AND reminderAt = :scheduledAt")
+    suspend fun clearReminder(id: Long, scheduledAt: Long)
 }
 
-@Database(entities = [SavedLink::class], version = 1)
+@Dao
+internal interface FolderDao {
+    @Query("SELECT * FROM folders ORDER BY name COLLATE NOCASE, id")
+    fun observeAll(): Flow<List<LinkFolder>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM folders WHERE id = :id)")
+    suspend fun exists(id: Long): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(folder: LinkFolder): Long
+
+    @Query("UPDATE OR IGNORE folders SET name = :name, nameKey = :nameKey WHERE id = :id")
+    suspend fun rename(id: Long, name: String, nameKey: String): Int
+
+    @Query("DELETE FROM folders WHERE id = :id")
+    suspend fun delete(id: Long): Int
+}
+
+internal val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS folders (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, nameKey TEXT NOT NULL)",
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_folders_nameKey ON folders (nameKey)")
+        db.execSQL("ALTER TABLE links ADD COLUMN folderId INTEGER REFERENCES folders(id) ON DELETE SET NULL")
+        db.execSQL("ALTER TABLE links ADD COLUMN reminderAt INTEGER")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_links_folderId ON links (folderId)")
+    }
+}
+
+@Database(entities = [SavedLink::class, LinkFolder::class], version = 2)
 internal abstract class LinkDatabase : RoomDatabase() {
     abstract fun links(): LinkDao
+    abstract fun folders(): FolderDao
 
     companion object {
         @Volatile private var instance: LinkDatabase? = null
@@ -65,25 +125,52 @@ internal abstract class LinkDatabase : RoomDatabase() {
                 context.applicationContext,
                 LinkDatabase::class.java,
                 "shareflow.db",
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2).build().also { instance = it }
         }
     }
 }
 
 internal const val MAX_TITLE_LENGTH = 120
 internal const val MAX_NOTE_LENGTH = 500
+internal const val MAX_FOLDER_NAME_LENGTH = 60
+
+internal data class LinkDraft(
+    val url: String,
+    val title: String,
+    val note: String,
+    val category: LinkCategory,
+    val folderId: Long?,
+    val reminderAt: Long?,
+)
 
 internal sealed interface SaveResult {
-    data class Saved(val category: LinkCategory) : SaveResult
+    data class Saved(val category: LinkCategory, val id: Long) : SaveResult
     data class Duplicate(val link: SavedLink) : SaveResult
     data object InvalidUrl : SaveResult
     data object Missing : SaveResult
+    data object FolderMissing : SaveResult
+    data object InvalidReminder : SaveResult
 }
 
 internal class LinkStore(private val database: LinkDatabase) {
     private val dao = database.links()
+    private val folders = database.folders()
 
     fun observeAll(): Flow<List<SavedLink>> = dao.observeAll()
+    fun observeFolders(): Flow<List<LinkFolder>> = folders.observeAll()
+
+    suspend fun saveFolder(id: Long?, input: String): Boolean {
+        val name = input.trim()
+        if (name.length !in 1..MAX_FOLDER_NAME_LENGTH) return false
+        val key = name.lowercase(Locale.ROOT)
+        return if (id == null) {
+            folders.insert(LinkFolder(name = name, nameKey = key)) != -1L
+        } else {
+            folders.rename(id, name, key) == 1
+        }
+    }
+
+    suspend fun deleteFolder(id: Long): Boolean = folders.delete(id) == 1
 
     suspend fun save(
         id: Long?,
@@ -91,12 +178,19 @@ internal class LinkStore(private val database: LinkDatabase) {
         title: String,
         note: String,
         category: LinkCategory,
+        folderId: Long? = null,
+        reminderAt: Long? = null,
     ): SaveResult {
         val normalized = LinkUrl.parse(url) ?: return SaveResult.InvalidUrl
 
         return database.withTransaction {
             val original = id?.let { dao.findById(it) }
             if (id != null && original == null) return@withTransaction SaveResult.Missing
+            if (folderId != null && !folders.exists(folderId)) return@withTransaction SaveResult.FolderMissing
+            val now = System.currentTimeMillis()
+            if (reminderAt != null && reminderAt <= now && reminderAt != original?.reminderAt) {
+                return@withTransaction SaveResult.InvalidReminder
+            }
 
             val existing = dao.findByUrl(normalized.value)
             if (existing != null && existing.id != id) {
@@ -109,20 +203,28 @@ internal class LinkStore(private val database: LinkDatabase) {
                 title = title.trim().take(MAX_TITLE_LENGTH).ifEmpty { normalized.host },
                 note = note.trim().take(MAX_NOTE_LENGTH),
                 category = category,
-                createdAt = original?.createdAt ?: System.currentTimeMillis(),
+                createdAt = original?.createdAt ?: now,
+                folderId = folderId,
+                reminderAt = reminderAt,
             )
-            if (original == null) {
-                check(dao.insert(link) != -1L)
+            val savedId = if (original == null) {
+                dao.insert(link).also { check(it != -1L) }
             } else {
                 check(dao.update(link) == 1)
+                original.id
             }
-            SaveResult.Saved(category)
+            SaveResult.Saved(category, savedId)
         }
     }
 
     suspend fun delete(id: Long) {
         dao.delete(id)
     }
+}
+
+internal fun List<LinkFolder>.matchingFolders(query: String): List<LinkFolder> {
+    val term = query.trim()
+    return filter { it.name.contains(term, ignoreCase = true) }
 }
 
 internal fun List<SavedLink>.matching(query: String, category: LinkCategory?): List<SavedLink> {

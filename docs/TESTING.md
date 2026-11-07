@@ -31,7 +31,7 @@ Use sample URLs and notes so you can share your test screenshots safely. Record 
 
 | Case | Steps | Expected result |
 | --- | --- | --- |
-| Fresh library | Launch ShareFlow from the home screen. | The empty library explains how to share or add a link. Android shows no permission prompt. |
+| Fresh library | Launch ShareFlow from the home screen. | The empty library explains how to share or add a link. Android shows no permission prompt at launch. |
 | Real Sharesheet capture | Open https://example.com/ in your browser, tap **Share → ShareFlow**, and add title **Example article**, note **Ideas for weekend reading**, category **Read**. Save and tap **Done**. | The review shows the URL before saving. The success screen names **Read**. **Done** returns to the sender, and the entry appears in the library. |
 | Cancel and rotate | Share a different URL. Enter a draft note, rotate the phone, then cancel. | The note survives rotation. The library gains no entry. |
 | More than one URL | Select and share a note containing https://example.com/one and https://example.org/two. Choose the second link on the review screen and save it. | The URL field updates to the second address and the library gains only that entry. |
@@ -45,6 +45,13 @@ Use sample URLs and notes so you can share your test screenshots safely. Record 
 | Offline and persistence | Enable airplane mode and confirm Wi-Fi is off. Force-stop ShareFlow, reopen it, and add, search, or edit a sample link. | Existing data remains and local operations succeed offline. |
 | Delete | Tap **Delete → Keep link**, then **Delete → Delete**. Restart ShareFlow. | The first action keeps the entry. The second removes it after confirmation, including after restart. |
 | Accessibility | Increase font size, turn on dark mode, and try one save with TalkBack if available. | Labels and actions remain readable and the editor scrolls to its save button. |
+| Upgrade | Save a link in version 0.1.0, then install the update over it with the same signing key. | The old link and note are present, with the link unfiled and no reminder set. |
+| Folders and search | Create **College Projects**, assign an existing link to it, and search for **college** and then part of the link title. Open the folder and search inside it. | Folder and link matches appear on the main page. An open folder limits search to its own links. |
+| Folder deletion | Rename the folder, then delete it. | The link stays in the library and can be assigned to a different folder. |
+| Reminder | Set a reminder a few minutes ahead. Allow notifications and, if offered, precise reminders. Save and leave the app. Tap the notification when it arrives. | Android posts the notification and tapping it opens that link in ShareFlow. Its one-time reminder is cleared. |
+| Cancel or reschedule | Change a future reminder to a later time, then remove it or delete the link before it is due. | The old alarm is canceled. |
+
+The exact-alarm integration test runs on a test device with ShareFlow notifications and precise reminders enabled. The rest of the tests run without those permissions.
 
 If your notes app does not provide a plain-text Share action, this PowerShell command can simulate one for repeatable checks. Run it with the app installed. Use the real browser flow above to verify that ShareFlow appears in the Sharesheet.
 

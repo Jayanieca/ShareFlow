@@ -17,10 +17,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handleReminder(intent)
         setContent {
             ShareFlowTheme {
                 val library by model.library.collectAsStateWithLifecycle()
                 val editor by model.editor.collectAsStateWithLifecycle()
+                val reminderLink by model.reminderLink.collectAsStateWithLifecycle()
                 LibraryScreen(
                     library = library,
                     editor = editor,
@@ -28,8 +30,28 @@ class MainActivity : ComponentActivity() {
                     onSave = model::save,
                     onClearStatus = model::clearEditorStatus,
                     onDelete = model::delete,
+                    onSaveFolder = model::saveFolder,
+                    onDeleteFolder = model::deleteFolder,
+                    reminderLink = reminderLink,
+                    onReminderOpened = { model.openReminder(null) },
                 )
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.refreshReminders()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleReminder(intent)
+    }
+
+    private fun handleReminder(intent: Intent) {
+        if (intent.action == LinkReminders.OPEN_LINK) {
+            LinkReminders.linkId(intent)?.let(model::openReminder)
         }
     }
 

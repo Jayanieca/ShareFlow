@@ -24,6 +24,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -37,6 +38,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,19 +58,54 @@ internal fun LibraryScreen(
     library: LibraryState,
     editor: EditorStatus,
     onOpen: (String) -> Boolean,
-    onSave: (Long?, String, String, String, LinkCategory) -> Unit,
+    onSave: (Long?, LinkDraft) -> Unit,
     onClearStatus: () -> Unit,
     onDelete: suspend (Long) -> Boolean,
+    onSaveFolder: suspend (Long?, String) -> Boolean,
+    onDeleteFolder: suspend (Long) -> Boolean,
+    reminderLink: Long?,
+    onReminderOpened: () -> Unit,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf<LinkCategory?>(null) }
     var editorId by rememberSaveable { mutableStateOf<Long?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var folderId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var folderEditorId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var folderDeleteId by rememberSaveable { mutableStateOf<Long?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val links = (library as? LibraryState.Ready)?.links.orEmpty()
-    val visible = remember(links, search, filter) { links.matching(search, filter) }
+    val ready = library as? LibraryState.Ready
+    val links = ready?.links.orEmpty()
+    val folders = ready?.folders.orEmpty()
+    val folder = folders.firstOrNull { it.id == folderId }
+    val folderNames = remember(folders) { folders.associate { it.id to it.name } }
+    val folderCounts = remember(links) { links.groupingBy { it.folderId }.eachCount() }
+    val folderMatches = remember(folders, folder, search) {
+        if (folder == null) folders.matchingFolders(search) else emptyList()
+    }
+    val visible = remember(links, folder, search, filter) {
+        val scoped = if (folder == null) links else links.filter { it.folderId == folder.id }
+        scoped.matching(search, filter)
+    }
     val currentId = editorId
+    val closeFolder = {
+        folderId = null
+        filter = null
+        search = ""
+    }
+
+    LaunchedEffect(reminderLink, currentId) {
+        if (reminderLink != null && currentId == null) {
+            onClearStatus()
+            editorId = reminderLink
+            onReminderOpened()
+        }
+    }
+    LaunchedEffect(ready, folderId) {
+        if (ready != null && folderId != null && folder == null) closeFolder()
+    }
+    BackHandler(enabled = folder != null && currentId == null, onBack = closeFolder)
 
     LaunchedEffect(editor) {
         val result = (editor as? EditorStatus.Finished)?.result as? SaveResult.Saved
@@ -97,12 +134,13 @@ internal fun LibraryScreen(
                 initialTitle = existing?.title.orEmpty(),
                 initialNote = existing?.note.orEmpty(),
                 initialCategory = existing?.category ?: LinkCategory.INBOX,
+                initialFolderId = if (existing == null) folder?.id else existing.folderId,
+                initialReminderAt = existing?.reminderAt,
+                folders = folders,
                 helper = "Save the destination and a little context for later.",
                 status = editor,
                 onCancel = cancel,
-                onSave = { url, title, note, category ->
-                    onSave(existing?.id, url, title, note, category)
-                },
+                onSave = { onSave(existing?.id, it) },
                 onChange = onClearStatus,
             )
 
@@ -171,12 +209,27 @@ internal fun LibraryScreen(
                         modifier = Modifier.fillMaxWidth().padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Your link library", style = MaterialTheme.typography.headlineMedium)
-                        Text("Keep the link and remember why it mattered.")
-                        Button(onClick = {
-                            onClearStatus()
-                            editorId = 0L
-                        }) { Text("Add link") }
+                        if (folder != null) {
+                            TextButton(onClick = closeFolder) { Text("Back to library") }
+                        }
+                        Text(
+                            folder?.name ?: "Your link library",
+                            style = MaterialTheme.typography.headlineMedium,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                onClearStatus()
+                                editorId = 0L
+                            }) { Text("Add link") }
+                            if (folder == null) {
+                                OutlinedButton(enabled = ready != null, onClick = { folderEditorId = 0L }) {
+                                    Text("New folder")
+                                }
+                            } else {
+                                TextButton(onClick = { folderEditorId = folder.id }) { Text("Rename") }
+                                TextButton(onClick = { folderDeleteId = folder.id }) { Text("Delete folder") }
+                            }
+                        }
                     }
                 }
             }
@@ -184,8 +237,8 @@ internal fun LibraryScreen(
                 OutlinedTextField(
                     value = search,
                     onValueChange = { search = it.take(200) },
-                    label = { Text("Search links") },
-                    placeholder = { Text("Title, URL, note or category") },
+                    label = { Text(if (folder == null) "Search folders and links" else "Search this folder") },
+                    placeholder = { Text(if (folder == null) "Folder name, title, URL or note" else "Title, URL or note") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     modifier = Modifier.fillMaxWidth(),
@@ -212,23 +265,52 @@ internal fun LibraryScreen(
                     }
                 }
             }
+            if (folderMatches.isNotEmpty()) {
+                item { Text("Folders", style = MaterialTheme.typography.titleMedium) }
+                items(folderMatches, key = { "folder-${it.id}" }) { match ->
+                    val count = folderCounts[match.id] ?: 0
+                    OutlinedCard(
+                        onClick = {
+                            search = ""
+                            filter = null
+                            folderId = match.id
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(match.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            Text(if (count == 1) "1 link" else "$count links")
+                        }
+                    }
+                }
+            }
             when {
                 library == LibraryState.Loading -> item { CircularProgressIndicator() }
                 library == LibraryState.Failed -> item {
                     Text("Your library could not be loaded. Close ShareFlow and try again.")
                 }
-                links.isEmpty() -> item {
+                visible.isEmpty() && search.isNotBlank() && folderMatches.isEmpty() -> item {
+                    Text("No matches", style = MaterialTheme.typography.titleMedium)
+                    Text("Try another search or category.")
+                }
+                links.isEmpty() && folder == null && search.isBlank() -> item {
                     Text("No saved links yet", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "In your browser, tap Share and pick ShareFlow. You can also add a link here.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                visible.isEmpty() -> item {
-                    Text("No matches", style = MaterialTheme.typography.titleMedium)
-                    Text("Try another search or category.")
+                visible.isEmpty() && search.isBlank() -> item {
+                    Text(
+                        if (folder != null && filter == null) "This folder is empty." else "No links in this category.",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
-                else -> {
+                visible.isNotEmpty() -> {
                     item {
                         val count = if (visible.size == 1) "1 link" else "${visible.size} links"
                         Text(count, style = MaterialTheme.typography.labelLarge)
@@ -236,6 +318,7 @@ internal fun LibraryScreen(
                     items(visible, key = { it.id }) { link ->
                         LinkCard(
                             link = link,
+                            folderName = if (folder == null) folderNames[link.folderId] else null,
                             onOpen = {
                                 if (!onOpen(link.url)) scope.launch {
                                     snackbar.showSnackbar("No app could open this link.")
@@ -271,11 +354,91 @@ internal fun LibraryScreen(
             dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Keep link") } },
         )
     }
+
+    val editFolder = folders.firstOrNull { it.id == folderEditorId }
+    if (folderEditorId == 0L || editFolder != null) {
+        key(folderEditorId) {
+            FolderNameDialog(
+                folder = editFolder,
+                onCancel = { folderEditorId = null },
+                onSave = { name ->
+                    onSaveFolder(editFolder?.id, name).also { if (it) folderEditorId = null }
+                },
+            )
+        }
+    }
+
+    val removingFolder = folders.firstOrNull { it.id == folderDeleteId }
+    if (removingFolder != null) {
+        AlertDialog(
+            onDismissRequest = { folderDeleteId = null },
+            title = { Text("Delete folder?") },
+            text = { Text("Links in “${removingFolder.name}” will move to the main library.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    folderDeleteId = null
+                    scope.launch {
+                        if (onDeleteFolder(removingFolder.id)) closeFolder()
+                        else snackbar.showSnackbar("Could not delete folder.")
+                    }
+                }) { Text("Delete folder") }
+            },
+            dismissButton = { TextButton(onClick = { folderDeleteId = null }) { Text("Keep folder") } },
+        )
+    }
+}
+
+@Composable
+private fun FolderNameDialog(
+    folder: LinkFolder?,
+    onCancel: () -> Unit,
+    onSave: suspend (String) -> Boolean,
+) {
+    var name by rememberSaveable { mutableStateOf(folder?.name.orEmpty()) }
+    var error by rememberSaveable { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!saving) onCancel() },
+        title = { Text(if (folder == null) "New folder" else "Rename folder") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = {
+                    name = it.take(MAX_FOLDER_NAME_LENGTH)
+                    error = false
+                },
+                label = { Text("Folder name") },
+                singleLine = true,
+                enabled = !saving,
+                isError = error,
+                supportingText = if (error) {
+                    { Text("Could not save this name. Try a different folder name.") }
+                } else null,
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank() && !saving, onClick = {
+                saving = true
+                scope.launch {
+                    error = !onSave(name)
+                    saving = false
+                }
+            }) { Text(if (folder == null) "Create" else "Save name") }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = onCancel) { Text("Cancel") } },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LinkCard(link: SavedLink, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun LinkCard(
+    link: SavedLink,
+    folderName: String?,
+    onOpen: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
@@ -311,6 +474,10 @@ private fun LinkCard(link: SavedLink, onOpen: () -> Unit, onEdit: () -> Unit, on
                     maxLines = 5,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            folderName?.let { Text("Folder · $it", style = MaterialTheme.typography.labelMedium) }
+            link.reminderAt?.let {
+                Text("Reminder · ${reminderLabel(it)}", style = MaterialTheme.typography.labelMedium)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onOpen) { Text("Open") }

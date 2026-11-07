@@ -48,11 +48,14 @@ internal fun LinkEditor(
     initialTitle: String,
     initialNote: String = "",
     initialCategory: LinkCategory = LinkCategory.INBOX,
+    initialFolderId: Long? = null,
+    initialReminderAt: Long? = null,
+    folders: List<LinkFolder> = emptyList(),
     choices: List<LinkUrl> = emptyList(),
     helper: String,
     status: EditorStatus,
     onCancel: () -> Unit,
-    onSave: (String, String, String, LinkCategory) -> Unit,
+    onSave: (LinkDraft) -> Unit,
     onChange: () -> Unit,
     onLibrary: (() -> Unit)? = null,
 ) {
@@ -60,7 +63,10 @@ internal fun LinkEditor(
     var title by rememberSaveable { mutableStateOf(initialTitle) }
     var note by rememberSaveable { mutableStateOf(initialNote) }
     var category by rememberSaveable { mutableStateOf(initialCategory) }
+    var folderId by rememberSaveable { mutableStateOf(initialFolderId) }
+    var reminderAt by rememberSaveable { mutableStateOf(initialReminderAt) }
     var choicesOpen by remember { mutableStateOf(false) }
+    var foldersOpen by remember { mutableStateOf(false) }
     val busy = status == EditorStatus.Saving
     val result = (status as? EditorStatus.Finished)?.result
     val urlTooLong = url.length > LinkUrl.MAX_LENGTH
@@ -71,6 +77,8 @@ internal fun LinkEditor(
         result is SaveResult.Duplicate ->
             "Already saved in ${result.link.category.label} as “${result.link.title}”."
         result == SaveResult.Missing -> "This link is no longer in your library."
+        result == SaveResult.FolderMissing -> "That folder was removed. Choose another folder or Unfiled."
+        result == SaveResult.InvalidReminder -> "Choose a future reminder time or remove the reminder."
         else -> null
     }
     BackHandler { if (!busy) onCancel() }
@@ -166,6 +174,31 @@ internal fun LinkEditor(
                     )
                 }
             }
+            Column {
+                Text("Folder (optional)", style = MaterialTheme.typography.titleSmall)
+                OutlinedButton(enabled = !busy, onClick = { foldersOpen = true }) {
+                    Text(folders.firstOrNull { it.id == folderId }?.name
+                        ?: if (folderId == null) "Unfiled" else "Choose folder")
+                }
+                DropdownMenu(expanded = foldersOpen, onDismissRequest = { foldersOpen = false }) {
+                    DropdownMenuItem(text = { Text("Unfiled") }, onClick = {
+                        folderId = null
+                        foldersOpen = false
+                        onChange()
+                    })
+                    folders.forEach { folder ->
+                        DropdownMenuItem(text = { Text(folder.name) }, onClick = {
+                            folderId = folder.id
+                            foldersOpen = false
+                            onChange()
+                        })
+                    }
+                }
+            }
+            ReminderField(value = reminderAt, enabled = !busy, onChange = {
+                reminderAt = it
+                onChange()
+            })
             if (error != null) {
                 Text(
                     error,
@@ -175,7 +208,7 @@ internal fun LinkEditor(
             }
             Button(
                 enabled = !busy && !urlTooLong && url.isNotBlank() && result != SaveResult.Missing,
-                onClick = { onSave(url, title, note, category) },
+                onClick = { onSave(LinkDraft(url, title, note, category, folderId, reminderAt)) },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(if (busy) "Saving…" else "Save link")

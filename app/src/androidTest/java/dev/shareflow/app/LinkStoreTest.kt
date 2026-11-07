@@ -64,7 +64,7 @@ class LinkStoreTest {
         assertEquals(a, database.links().findById(a.id))
 
         val accepted = store.save(a.id, "https://example.com/a2", "Edited", "context", LinkCategory.REFERENCE)
-        assertEquals(SaveResult.Saved(LinkCategory.REFERENCE), accepted)
+        assertEquals(SaveResult.Saved(LinkCategory.REFERENCE, a.id), accepted)
         assertEquals(
             a.copy(url = "https://example.com/a2", title = "Edited", note = "context", category = LinkCategory.REFERENCE),
             database.links().findById(a.id),
@@ -82,5 +82,48 @@ class LinkStoreTest {
         val stale = store.save(saved.id, saved.url, "", "", LinkCategory.INBOX)
         assertEquals(SaveResult.Missing, stale)
         assertTrue(store.observeAll().first().isEmpty())
+    }
+
+    @Test
+    fun foldersHaveUniqueNamesAndDeletingOneKeepsItsLinks() = runBlocking {
+        assertTrue(store.saveFolder(null, "  College Projects  "))
+        assertEquals(false, store.saveFolder(null, "college projects"))
+        val folder = store.observeFolders().first().single()
+        assertEquals("College Projects", folder.name)
+        assertEquals(listOf(folder), listOf(folder).matchingFolders(" PROJ "))
+
+        val result = store.save(
+            null, "https://example.com/project", "Project", "", LinkCategory.REFERENCE, folder.id,
+        ) as SaveResult.Saved
+        assertEquals(folder.id, database.links().findById(result.id)?.folderId)
+        assertTrue(store.saveFolder(folder.id, "School"))
+        assertEquals("School", store.observeFolders().first().single().name)
+        assertTrue(store.deleteFolder(folder.id))
+        val retained = store.observeAll().first().single()
+        assertEquals(result.id, retained.id)
+        assertEquals(null, retained.folderId)
+        assertEquals(
+            SaveResult.FolderMissing,
+            store.save(null, "https://example.com/other", "", "", LinkCategory.INBOX, folder.id),
+        )
+    }
+
+    @Test
+    fun reminderCanBeChangedOrClearedAndPastTimesAreRejected() = runBlocking {
+        val url = "https://example.com/reminder"
+        val now = System.currentTimeMillis()
+        assertEquals(
+            SaveResult.InvalidReminder,
+            store.save(null, url, "", "", LinkCategory.INBOX, reminderAt = now - 60_000),
+        )
+        val first = store.save(
+            null, url, "", "", LinkCategory.INBOX, reminderAt = now + 60_000,
+        ) as SaveResult.Saved
+        assertEquals(now + 60_000, database.links().findById(first.id)?.reminderAt)
+        store.save(first.id, url, "", "", LinkCategory.INBOX, reminderAt = now + 120_000)
+        database.links().clearReminder(first.id, now + 60_000)
+        assertEquals(now + 120_000, database.links().findById(first.id)?.reminderAt)
+        store.save(first.id, url, "", "", LinkCategory.INBOX)
+        assertTrue(database.links().withReminders().isEmpty())
     }
 }

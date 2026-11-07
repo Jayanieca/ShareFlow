@@ -20,6 +20,7 @@ class ShareActivity : ComponentActivity() {
         setContent {
             ShareFlowTheme {
                 val status by model.editor.collectAsStateWithLifecycle()
+                val folders by model.folders.collectAsStateWithLifecycle()
                 val saved = (status as? EditorStatus.Finished)?.result as? SaveResult.Saved
                 if (saved != null) {
                     CaptureComplete(saved.category, onDone = ::finish, onLibrary = ::openLibrary)
@@ -29,6 +30,7 @@ class ShareActivity : ComponentActivity() {
                         initialUrl = draft.choices.firstOrNull()?.value.orEmpty(),
                         initialTitle = draft.title,
                         choices = draft.choices,
+                        folders = folders,
                         helper = if (draft.choices.isEmpty()) {
                             "No supported web link was found. Paste a full http:// or https:// URL."
                         } else {
@@ -36,15 +38,18 @@ class ShareActivity : ComponentActivity() {
                         },
                         status = status,
                         onCancel = ::finish,
-                        onSave = { url, title, note, category ->
-                            model.save(null, url, title, note, category)
-                        },
+                        onSave = { model.save(null, it) },
                         onChange = model::clearEditorStatus,
                         onLibrary = ::openLibrary,
                     )
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.refreshReminders()
     }
 
     private fun openLibrary() {
