@@ -15,9 +15,9 @@ Links and notes live in an app-private Room database. Saving, searching, and org
 
 ## Screenshots
 
-<img src="docs/screenshots/share-review.png" alt="Share review with a URL, title, note, and selected category" width="280"> <img src="docs/screenshots/library.png" alt="ShareFlow library with search, category filters, and two saved links" width="280">
+<img src="docs/screenshots/share-review.png" alt="ShareFlow share review with the Android Study folder and a dated reminder selected" width="280"> <img src="docs/screenshots/library.png" alt="ShareFlow search results with a matching folder and saved link" width="280">
 
-The screenshots show version 0.1.0 on an Android 16 emulator with sample links.
+ShareFlow 0.2.0 on an Android 16 emulator. The share review shows the selected folder and reminder, and the library shows a search matching both a folder and a link.
 
 ## Run on Windows
 
